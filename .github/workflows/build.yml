@@ -1,0 +1,52 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      V: "4.7.2"
+      GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /tmp/debug.keystore
+      GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+      GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Godot
+        run: |
+          cd /tmp
+          BASE=https://github.com/godotengine/godot-builds/releases/download/$V-stable
+          wget -q $BASE/Godot_v$V-stable_linux.x86_64.zip
+          wget -q $BASE/Godot_v$V-stable_export_templates.tpz
+          unzip -q Godot_v$V-stable_linux.x86_64.zip
+          sudo mv Godot_v$V-stable_linux.x86_64 /usr/local/bin/godot
+          T=$HOME/.local/share/godot/export_templates/$V.stable
+          mkdir -p $T
+          unzip -q Godot_v$V-stable_export_templates.tpz
+          mv templates/* $T/
+      - name: Android settings
+        run: |
+          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
+          mkdir -p $HOME/.config/godot
+          cat > $HOME/.config/godot/editor_settings-4.7.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+      - name: Export APK
+        run: |
+          mkdir -p build
+          godot --headless --path . --import 2>&1 | tee log.txt
+          godot --headless --path . --export-debug "Android" build/game.apk 2>&1 | tee -a log.txt
+          ! grep -E "SCRIPT ERROR|Parse Error" log.txt || exit 1
+          test -f build/game.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spacewar-apk
+          path: build/game.apk
